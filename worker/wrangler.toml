@@ -2,4 +2,4 @@ name = "nexus-api"
 main = "index.js"
 compatibility_date = "2026-12-01"
 [vars]
-ALLOWED_ORIGIN = "https://KULLANICI.github.io"
+ALLOWED_ORIGIN = "https://bettercallkivanc.github.io"

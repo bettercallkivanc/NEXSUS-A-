@@ -18,3 +18,19 @@
   --tap:44px;
   --shadow:0 12px 32px rgba(0,0,0,.28);
 }
+:root[data-theme=light]{
+  --bg:#f6f7fb;
+  --bg-2:#eef0f8;
+  --glass:rgba(255,255,255,.8);
+  --glass-2:rgba(255,255,255,.92);
+  --line:rgba(24,32,70,.14);
+  --line-strong:rgba(24,32,70,.26);
+  --text:#151a33;
+  --muted:#555d7d;
+  --lav:#644ed6;
+  --ice:#176fb8;
+  --ok:#116b47;
+  --bad:#b83246;
+  --warn:#8a5808;
+  --shadow:0 10px 26px rgba(30,40,80,.10);
+}
