@@ -7,6 +7,8 @@ globalThis.fetch=async u=>{
   if(mode==='404') return new Response('{}',{status:404});
   if(mode==='401') return new Response('{}',{status:401});
   if(mode==='429') return new Response('{}',{status:429,headers:{'Retry-After':'7'}});
+  if(mode==='ai') return new Response(JSON.stringify({choices:[{message:{content:'Kısa AI özeti'}}],candidates:[{content:{parts:[{text:'Kısa AI özeti'}]}}]}),{status:200});
+  if(mode==='ai_fail') return new Response('{}',{status:500});
   if(url.includes('/timeline')) return new Response(JSON.stringify({info:{frames:[]}}),{status:200});
   if(url.includes('/ids')) return new Response(JSON.stringify(['TR1_1','TR1_2']),{status:200});
   if(url.includes('/matches/')) return new Response(JSON.stringify({metadata:{matchId:'TR1_1'},info:{participants:[]}}),{status:200});
@@ -25,4 +27,15 @@ const tl=await call('/timeline?platform=tr1&id=TR1_1'); assert.equal(tl.status,2
 mode='404'; const nf=await call(q); assert.equal(nf.status,404); assert.equal((await nf.json()).error,'not_found');
 mode='401'; const au=await call(q); assert.equal(au.status,401); assert.equal((await au.json()).error,'auth');
 mode='429'; const rl=await call(q); assert.equal(rl.status,429); assert.equal(rl.headers.get('Retry-After'),'7'); assert.equal(rl.headers.get('Access-Control-Expose-Headers'),'Retry-After'); assert.equal((await rl.json()).error,'rate_limit');
+// AI rotası: yalnızca bitmiş maç, günlük sınır, sağlayıcı anahtarı yoksa 503.
+const post=(path,body,envX=env,o='https://x')=>w.fetch(new Request('https://w'+path,{method:'POST',headers:{Origin:o,'Content-Type':'application/json'},body:JSON.stringify(body)}),envX);
+const un=await post('/ai',{kind:'summary',match:{gameDuration:60}},{ALLOWED_ORIGIN:'https://x'}); assert.equal(un.status,503); assert.equal((await un.json()).error,'ai_unconfigured');
+const envAI={...env,AI_API_KEY:'SECRET2',AI_DAILY_LIMIT:'2',AI_PROVIDER:'openai'};
+const aiNf=await post('/ai',{kind:'summary',match:{gameDuration:0}},envAI); assert.equal(aiNf.status,400); assert.equal((await aiNf.json()).error,'not_finished');
+mode='ai';
+const sum=await post('/ai',{kind:'summary',match:{gameDuration:1800,champion:'Ahri',items:['Luden\'s Tempest'],win:true,k:8,d:2,a:9,cs:200,min:30,role:'MIDDLE',vision:20,damage:20000,gold:13000}},envAI); assert.equal(sum.status,200); const sumBody=await sum.json(); assert.equal(sumBody.text,'Kısa AI özeti'); assert.equal(sumBody.provider,'openai'); assert(!JSON.stringify(sumBody).includes('SECRET2'));
+const chat=await post('/ai',{kind:'chat',question:'CS nasıl artar?'},envAI); assert.equal(chat.status,200);
+const limit=await post('/ai',{kind:'chat',question:'Bir soru'},envAI); assert.equal(limit.status,429); assert.equal((await limit.json()).error,'ai_limit'); assert.equal(limit.headers.get('Retry-After'),'86400');
+const badKind=await post('/ai',{kind:'other'},{...envAI,AI_DAILY_LIMIT:'5'}); assert.equal(badKind.status,400);
+const pre=await w.fetch(new Request('https://w/ai',{method:'OPTIONS',headers:{Origin:'https://x'}}),env); assert.equal(pre.status,204); assert((pre.headers.get('Access-Control-Allow-Methods')||'').includes('POST'));
 console.log('Worker testleri geçti (sahte Riot yanıtıyla)');

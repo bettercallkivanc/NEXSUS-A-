@@ -51,6 +51,32 @@ NX.engine = {
     if(fin(vis) && vis < 0.7) out.push('Görüş skorun dakikada 0,7’nin altında. Recall’da kontrol totemi al.');
     return out.length ? out : ['Bu verilerde belirgin bir zayıflık görünmüyor.'];
   },
+  // Sunucu AI sağlayıcısı yokken kullanılan açık kural özeti (AI değildir).
+  matchSummary(m, timeline){
+    if(!m) return '';
+    const out = [], cs = perMin(m, m.cs), kdaV = (m.k + m.a) / (m.d || 1);
+    out.push(`${m.champion} ile ${m.win ? 'kazandın' : 'kaybettin'}: ${m.k}/${m.d}/${m.a}, KDA ${kdaV.toFixed(2)}.`);
+    out.push(`Dakikada ${cs.toFixed(1)} CS, ${Math.round(perMin(m, m.damage))} hasar ve ${Math.round(perMin(m, m.gold))} altın ürettin.`);
+    if(m.d >= 6) out.push(`${m.d} ölüm var. Sonraki maçta 4 ölümün altında kalmayı dene.`);
+    else if(m.d <= 3) out.push(`Az öldün (${m.d}). Bu tempoyu koru.`);
+    if(cs < 7) out.push(`CS/dk ${cs.toFixed(1)}; 7 hedefinin altında.`);
+    if(timeline?.hasData){
+      if(timeline.earlyDeaths) out.push(`İlk 14 dakikada ${timeline.earlyDeaths} kez öldün.`);
+      if(timeline.teamObjectives) out.push(`Takımın ${timeline.teamObjectives} objective'inden ${timeline.myObjectives} tanesine katıldın.`);
+    }
+    return out.join(' ');
+  },
+  coachReply(question, context = {}){
+    const q = String(question || '').toLocaleLowerCase('tr'), tips = [];
+    if(q.includes('cs') || q.includes('farm')) tips.push('Dalga gelmeden önce son vuruş pozisyonu al; recall sonrası kaybettiğin dalgayı say.');
+    if(q.includes('öl') || q.includes('death')) tips.push('Görünmeyen rakip varken nehir ve yan koridorda ileri durma.');
+    if(q.includes('görüş') || q.includes('vision') || q.includes('totem')) tips.push('Recall öncesi kontrol totemi al; objective 60 saniye kala görüş tazele.');
+    if(q.includes('objective') || q.includes('ejder') || q.includes('baron')) tips.push('Objective öncesi dalgayı it, takımınla erken pozisyon al.');
+    if(q.includes('kda') || q.includes('kill')) tips.push('Takas yapmadan önce rakibin büyülerini ve ormancının yerini kontrol et.');
+    if(!tips.length) tips.push('Son maçındaki en yüksek öncelikli hedefe odaklan; hedef takibinde tuttu/tutmadı işaretini kontrol et.');
+    tips.push('Bu yanıt kural motorundan gelir; canlı oyun verisi kullanmaz.');
+    return tips.join(' ');
+  },
   coach(c){
     const r = [], add = (p,s,a,w,k,n) => r.push({p,s,a,w,k,n});
     if(c.deaths >= 3) add(0,'Art arda ölüyorsun.','Güvenli farm al, tek başına takas yapma.','Her ölüm rakibe altın ve dalga verir.','Fazla pasif kalırsan kule baskı yer.','Item farkı.');
@@ -91,8 +117,20 @@ NX.engine = {
       }
     }
     events.sort((a,b) => a.t - b.t);
+    // Dakika dakika altın farkı: participantFrames[].totalGold, Mavi (100) - Kırmızı (200).
+    const goldDiff = [];
+    for(const f of [...frames].sort((a,b) => (+a.timestamp || 0) - (+b.timestamp || 0))){
+      const pf = f?.participantFrames; if(!pf || typeof pf !== 'object') continue;
+      let blue = 0, red = 0, seen = 0;
+      for(const k of Object.keys(pf)){
+        const frame = pf[k], pid = +(frame?.participantId ?? k), team = players[pid - 1]?.teamId;
+        const gold = +frame?.totalGold; if(!fin(gold) || (team !== 100 && team !== 200)) continue;
+        if(team === 100) blue += gold; else red += gold; seen++;
+      }
+      if(seen) goldDiff.push({t:+f.timestamp || 0, min:Math.round((+f.timestamp || 0) / 60000), diff:blue - red});
+    }
     const myDeaths = myId ? events.filter(e => e.kind === 'death' && e.victimId === myId) : [];
-    return {hasData:frames.length > 0, events, myId, earlyDeaths:myDeaths.filter(e => e.t <= 14*60*1000).length, deaths:myDeaths.length, teamObjectives, myObjectives};
+    return {hasData:frames.length > 0, events, goldDiff, myId, earlyDeaths:myDeaths.filter(e => e.t <= 14*60*1000).length, deaths:myDeaths.length, teamObjectives, myObjectives};
   }
 };
 })();

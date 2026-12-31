@@ -2,7 +2,7 @@ const assert=require('assert');const store={};
 global.window=global;
 global.localStorage={getItem:k=>store[k]??null,setItem:(k,v)=>store[k]=v,removeItem:k=>delete store[k],get length(){return Object.keys(store).length},key:i=>Object.keys(store)[i]??null};
 global.setTimeout=(f)=>f();
-for(const f of ['core','engine','data','ui'])require('./js/'+f+'.js');
+for(const f of ['core','stats','engine','data','ui'])require('./js/'+f+'.js');
 const res=(status,body)=>({ok:status===200,status,headers:{get:()=>null},json:async()=>body});
 (async()=>{
   let n=0;global.fetch=async()=>++n<2?res(429):res(200,{x:1});
@@ -31,6 +31,25 @@ const res=(status,body)=>({ok:status===200,status,headers:{get:()=>null},json:as
   assert(NX.ui.errorText({code:'not_found'}).includes('bulunamadı'));
   assert(NX.ui.errorText({code:'auth'}).includes('anahtar'));
   assert(NX.ui.errorText({code:'rate_limit',retryAfter:9}).includes('9 saniye'));
+  // PART 08: trend, rol, hedef, şampiyon karnesi, item istatistiği, LP, bildirim.
+  const mm=(i)=>({id:i,champion:i%2?'Ahri':'Orianna',win:i%3!==0,k:4+i%5,d:1+i%6,a:5+i%3,cs:150+i,min:30,vision:12+i,damage:15000+i*200,gold:10000+i*150,role:i%4===0?'ADC':'Mid',date:'2026-12-'+String((i%28)+1).padStart(2,'0'),items:i%2?[6655,3020]:[3020]});
+  const hist=Array.from({length:20},(_,i)=>mm(20-i));
+  const tr=NX.stats.trends(hist); assert.equal(tr.metrics.kda.values.length,20); assert.equal(tr.metrics.cs.hasPrev,true); assert(typeof tr.metrics.gold.delta==='number');
+  assert.equal(NX.stats.trends(hist.slice(0,5)).metrics.kda.hasPrev,false); assert.equal(NX.stats.trends(hist.slice(0,5)).metrics.kda.delta,null);
+  assert.equal(NX.stats.trends([]).metrics.kda.delta,null);
+  const rs=NX.stats.roles(hist); assert.equal(rs.reduce((s,x)=>s+x.count,0),20); assert(rs.some(x=>x.role==='ADC'&&x.count===5));
+  const cand=NX.stats.goalCandidates(hist); assert.equal(cand.length,6); assert(cand.some(x=>x.id==='cs'&&x.weak));
+  assert.equal(NX.stats.pinGoals(['deaths','cs'],hist),null);
+  store['nx-goals']=JSON.stringify({ids:['deaths','cs','vision'],at:1,knownIds:[String(hist[0].id)]});
+  const ng={id:99,champion:'Ahri',win:true,k:8,d:2,a:9,cs:200,min:30,vision:25,damage:20000,gold:13000,role:'Mid',items:[6655],date:'2026-12-31'}; store['nx-goals']=JSON.stringify({ids:['deaths','cs','vision'],at:1,knownIds:[String(hist[0].id)]});
+  store['nx-goals']=JSON.stringify({ids:['deaths','cs','vision'],at:1,knownIds:[String(hist[0].id)]});
+  const g2=NX.stats.pinGoals(['deaths','cs','vision'],[ng]); assert.equal(g2.ids.length,3);
+  const trk=NX.stats.trackGoals({...g2,knownIds:[String(ng.id),String(hist[0].id)]},[hist[0],{...ng,id:100,d:7,cs:100,vision:5}]); assert.equal(trk.length,1); assert.equal(trk[0].results.find(x=>x.id==='deaths').hit,false);
+  const cs=NX.stats.champStats(hist,['Ahri']); assert.equal(cs.count,10); assert.equal(cs.enough,true); assert.equal(NX.stats.champStats(hist.slice(0,2),['Ahri']).enough,false);
+  const br=NX.stats.buildRows(hist,['6655','9999']); assert.equal(br[0].id,'6655'); assert.equal(br[1].count,0); assert.equal(br[0].enough,true);
+  assert.equal(NX.stats.lpSeries([{at:1,lp:'12'}]).length,1); assert.equal(NX.stats.lpSeries(null).length,0);
+  assert.equal(NX.listNotices().length,0); assert.equal(NX.notice('other','x'),false); assert.equal(NX.notice('sync_done','Senkron tamamlandı: 2 yeni maç'),true); assert.equal(NX.listNotices().length,1); NX.dismissNotice(NX.listNotices()[0].id); assert.equal(NX.listNotices().length,0);
+  store['nx-lang']=JSON.stringify('en'); assert.equal(NX.translate('Panel'),'Dashboard'); store['nx-lang']=JSON.stringify('tr');
   store['nx-acct-tr1-ad#tr1']='x';store['nx-other']='y';NX.clearAccount('tr1','Ad#TR1');assert(!store['nx-acct-tr1-ad#tr1']);assert(store['nx-other']);
   NX.clearAll();assert(!Object.keys(store).some(k=>k.startsWith('nx-')));
   console.log('Testler geçti');

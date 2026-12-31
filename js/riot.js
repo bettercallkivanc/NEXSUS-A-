@@ -19,18 +19,21 @@ NX.normalize = (m, puuid) => {
   const i = m?.info || {}, list = Array.isArray(i.participants) ? i.participants : [];
   const p = list.find(x => x.puuid === puuid) || {};
   const min = Math.max(1, Math.round((i.gameDuration || 0) / 60));
-  return {id:m?.metadata?.matchId, champion:p.championName || 'Bilinmeyen', win:!!p.win, k:p.kills || 0, d:p.deaths || 0, a:p.assists || 0, cs:(p.totalMinionsKilled || 0) + (p.neutralMinionsKilled || 0), min, role:p.teamPosition || 'Yok', vision:p.visionScore || 0, damage:p.totalDamageDealtToChampions || 0, gold:p.goldEarned || 0, date:i.gameCreation ? new Date(i.gameCreation).toISOString().slice(0,10) : '', gameDuration:i.gameDuration || 0, queueId:i.queueId || 0, players:list};
+  return {id:m?.metadata?.matchId, champion:p.championName || 'Bilinmeyen', win:!!p.win, k:p.kills || 0, d:p.deaths || 0, a:p.assists || 0, cs:(p.totalMinionsKilled || 0) + (p.neutralMinionsKilled || 0), min, role:p.teamPosition || 'Yok', vision:p.visionScore || 0, damage:p.totalDamageDealtToChampions || 0, gold:p.goldEarned || 0, date:i.gameCreation ? new Date(i.gameCreation).toISOString().slice(0,10) : '', playedAt:i.gameCreation || 0, gameDuration:i.gameDuration || 0, queueId:i.queueId || 0, items:[0,1,2,3,4,5,6].map(n => +p['item'+n]).filter(n => n > 0), players:list};
 };
 
 async function sync(player, force){
   const key = acctKey(player);
-  const st = get(key) || {id:player.id, platform:player.platform, matches:{}, timelines:{}, ids:[]};
+  const st = get(key) || {id:player.id, platform:player.platform, matches:{}, timelines:{}, ids:[], order:[], lpHistory:[]};
   st.matches = st.matches || {}; st.timelines = st.timelines || {};
+  st.order = Array.isArray(st.order) ? st.order : Object.keys(st.matches);
+  st.lpHistory = Array.isArray(st.lpHistory) ? st.lpHistory : [];
   if(!force && st.sync && st.sync.status === 'ok' && Date.now() - st.sync.at < SYNC_TTL) return {ok:true, r:{status:'cached', at:st.sync.at}, st, key};
   const r = await NX.fetchCached(playerUrl(player), SYNC_TTL, force);
   if(!r.data){
-    st.sync = {at:Date.now(), status:'error', added:0, total:Object.keys(st.matches).length, code:r.code || 'riot', retryAfter:r.retryAfter || null};
+    st.sync = {at:Date.now(), status:'error', added:0, total:st.order.length, code:r.code || 'riot', retryAfter:r.retryAfter || null};
     set(key, st);
+    NX.notice?.('sync_error', 'Senkron bozuk: ' + ui.errorText({code:r.code, retryAfter:r.retryAfter}));
     return {ok:false, r, st, key};
   }
   const d = r.data;
@@ -38,6 +41,13 @@ async function sync(player, force){
   st.account = d.account || null; st.summoner = d.summoner || null;
   st.ranked = Array.isArray(d.ranked) ? d.ranked : [];
   st.mastery = Array.isArray(d.mastery) ? d.mastery : [];
+  // LP geçmişi: yalnızca gerçek senkron yanıtından kaydedilir; geçmiş uydurulmaz.
+  if(st.account){
+    const q = st.ranked.find(x => x.queueType === 'RANKED_SOLO_5x5');
+    const rec = {at:Date.now(), rank:q ? `${q.tier || ''} ${q.rank || ''}`.trim() : 'Derecesiz', lp:q ? (q.leaguePoints ?? 0) : 0};
+    st.lpHistory.push(rec);
+    if(st.lpHistory.length > 200) st.lpHistory = st.lpHistory.slice(-200);
+  }
   const ids = Array.isArray(d.matchIds) ? d.matchIds : [];
   let added = 0, failCode = null, retryAfter = null;
   for(const id of ids){
@@ -50,8 +60,15 @@ async function sync(player, force){
     }
   }
   st.ids = ids;
-  st.sync = {at:Date.now(), status:failCode ? (added ? 'partial' : 'error') : 'ok', added, total:ids.filter(id => st.matches[id]).length, code:failCode, retryAfter};
+  // Eski maçlar cihazda kalır; en yeni 100 maç tutulur.
+  st.order = [...new Set([...ids.filter(id => st.matches[id]), ...st.order, ...Object.keys(st.matches)])].filter(id => st.matches[id]).slice(0, 100);
+  const keep = new Set(st.order);
+  for(const id of Object.keys(st.matches)) if(!keep.has(id)) delete st.matches[id];
+  for(const id of Object.keys(st.timelines)) if(!keep.has(id)) delete st.timelines[id];
+  st.sync = {at:Date.now(), status:failCode ? (added ? 'partial' : 'error') : 'ok', added, total:st.order.length, code:failCode, retryAfter};
   set(key, st);
+  if(failCode) NX.notice?.('sync_error', 'Senkron bozuk: ' + ui.errorText({code:failCode, retryAfter}));
+  else if(added > 0) NX.notice?.('sync_done', `Senkron tamamlandı: ${added} yeni maç`);
   return {ok:true, r, st, key};
 }
 
@@ -85,7 +102,7 @@ data.getPlayerProfile = async () => {
   const r = await load();
   if(!r) return demo.getPlayerProfile();
   if(!r.data) return r;
-  const st = r.data, acc = st.account || {}, ranked = Array.isArray(st.ranked) ? st.ranked : [], ids = Array.isArray(st.ids) ? st.ids : [];
+  const st = r.data, acc = st.account || {}, ranked = Array.isArray(st.ranked) ? st.ranked : [], ids = Array.isArray(st.order) ? st.order : [];
   const q = ranked.find(x => x.queueType === 'RANKED_SOLO_5x5');
   const firstId = ids.find(id => st.matches?.[id]);
   const first = firstId ? st.matches[firstId] : null;
@@ -96,7 +113,7 @@ data.getMatchHistory = async () => {
   const r = await load();
   if(!r) return demo.getMatchHistory();
   if(!r.data) return {...r, data:[]};
-  const st = r.data, ids = Array.isArray(st.ids) ? st.ids : [];
+  const st = r.data, ids = Array.isArray(st.order) ? st.order : Object.keys(st.matches || {});
   const list = ids.map(id => st.matches?.[id]).filter(Boolean);
   return {...r, data:list, sync:st.sync};
 };
@@ -132,7 +149,30 @@ data.getPlayerInsights = async () => {
 };
 
 data.getSyncInfo = () => current?.st?.sync || null;
+data.getLpHistory = () => current?.st?.lpHistory || [];
 data.syncNow = async () => { const r = await load(true); return r; };
+// Sunucu üzerinden AI özeti; yalnızca bitmiş maç. Adlar Data Dragon ile doğrulanır.
+data.getMatchSummary = async m => {
+  if(!m) return {status:'error', code:'input'};
+  const gameDuration = +m.gameDuration || (+m.min || 0) * 60;
+  if(!(gameDuration > 0)) return {status:'error', code:'not_finished'};
+  const [cr, ir] = await Promise.all([data.getChampionData(), data.getItemData()]);
+  const champs = Object.values(cr.data?.data || {});
+  const champ = champs.find(c => c.id === m.champion || c.name === m.champion);
+  if(!champ) return {status:'error', code:'dd'};
+  const itemData = ir.data?.data || {};
+  const items = (Array.isArray(m.items) ? m.items : []).map(id => itemData[String(id)]?.name).filter(Boolean).slice(0, 7);
+  const payload = {kind:'summary', match:{champion:champ.name, items, win:!!m.win, k:+m.k || 0, d:+m.d || 0, a:+m.a || 0, cs:+m.cs || 0, min:+m.min || 0, role:m.role || '', vision:+m.vision || 0, damage:+m.damage || 0, gold:+m.gold || 0, gameDuration, earlyDeaths:m.timeline?.earlyDeaths ?? null, myObjectives:m.timeline?.myObjectives ?? null, teamObjectives:m.timeline?.teamObjectives ?? null}};
+  const r = await NX.postJSON(NX.API + '/ai', payload);
+  if(r.data?.text) return {status:'live', text:r.data.text, provider:r.data.provider || 'AI'};
+  return {status:'unavailable', code:r.code, retryAfter:r.retryAfter, local:true, text:NX.engine.matchSummary(m, m.timeline), message:ui.errorText({code:r.code, retryAfter:r.retryAfter})};
+};
+data.coachReply = async (question, context) => {
+  const q = String(question || '').trim().slice(0, 500);
+  const r = await NX.postJSON(NX.API + '/ai', {kind:'chat', question:q, context:context || {}});
+  if(r.data?.text) return {status:'live', data:{text:r.data.text}};
+  return {status:'local', code:r.code, data:{text:NX.engine.coachReply(q, context)}};
+};
 data.removeAccount = (platform, id) => { if(platform && id){ NX.clearAccount?.(platform, id); if(current && acctKey({platform, id}) === current.key) current = null; } };
 data.unlinkAccount = () => {
   const p = get('pending'), linked = get('linked'), srv = get('srv', 'TR'), platform = data.platformFor?.(srv);

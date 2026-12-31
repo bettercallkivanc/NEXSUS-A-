@@ -25,6 +25,17 @@ NX.fetchCached = async (url, ttl, force) => {
   }
   return hit ? {status:'stale', data:hit.data, at:hit.at, code, retryAfter} : {status:'error', data:null, at:null, code, retryAfter};
 };
+// JSON gönderimi (AI özeti / koç sohbeti). Anahtar istemcide tutulmaz.
+NX.postJSON = async (url, body) => {
+  try{
+    const r = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body || {})});
+    let data = null; try{ data = await r.json(); }catch(e){}
+    if(r.ok) return {status:'live', at:Date.now(), data};
+    const retryAfter = +r.headers?.get('Retry-After') || data?.retryAfter || null;
+    log.push(`${r.status} ${url}`);
+    return {status:'error', at:null, data:null, code:data?.error || 'http', retryAfter};
+  }catch(e){ log.push(`Ağ hatası ${url}`); return {status:'error', at:null, data:null, code:'network', retryAfter:null}; }
+};
 NX.envelope = (r, source, patchVersion) => ({...r, source, patchVersion, fetchedAt:r.at, confidence:r.data?(r.status==='demo'?'örnek':'resmi'):null, isCached:['cached','stale'].includes(r.status), isDemo:r.status==='demo'});
 // Tüm nx- kayıtlarını ve bellekteki önbelleği siler (Ayarlar > Kayıtlarımı sil).
 NX.clearAll = () => {
