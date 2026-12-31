@@ -1,0 +1,20 @@
+:root{
+  --bg:#090c18;
+  --bg-2:#0d1122;
+  --glass:rgba(164,172,230,.07);
+  --glass-2:rgba(164,172,230,.11);
+  --line:rgba(196,200,255,.16);
+  --line-strong:rgba(196,200,255,.28);
+  --text:#eceefa;
+  --muted:#aab0cf;
+  --lav:#b3a1ff;
+  --ice:#79c4ff;
+  --ok:#7fe0b0;
+  --bad:#ff9aa8;
+  --warn:#ffd28a;
+  --r:18px;
+  --r-sm:12px;
+  --s:16px;
+  --tap:44px;
+  --shadow:0 12px 32px rgba(0,0,0,.28);
+}

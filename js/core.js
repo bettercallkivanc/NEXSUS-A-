@@ -22,4 +22,16 @@ NX.fetchCached = async (url, ttl) => {
   return hit ? {status:'stale', data:hit.data, at:hit.at} : {status:'error', data:null, at:null};
 };
 NX.envelope = (r, source, patchVersion) => ({...r, source, patchVersion, fetchedAt:r.at, confidence:r.data?(r.status==='demo'?'örnek':'resmi'):null, isCached:['cached','stale'].includes(r.status), isDemo:r.status==='demo'});
+// Tüm nx- kayıtlarını ve bellekteki önbelleği siler (Ayarlar > Kayıtlarımı sil).
+NX.clearAll = () => {
+  for(const k of Object.keys(mem)) delete mem[k];
+  try{
+    const keys = [];
+    if(typeof localStorage.length === 'number' && typeof localStorage.key === 'function'){
+      for(let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); if(k) keys.push(k); }
+    } else keys.push(...Object.keys(localStorage));
+    keys.forEach(k => { if(k.startsWith('nx-')) localStorage.removeItem(k); });
+  }catch(e){}
+  log.length = 0;
+};
 })();

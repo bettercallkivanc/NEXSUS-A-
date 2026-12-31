@@ -1,0 +1,221 @@
+(() => {
+const {data, ui, engine} = NX, {esc, card, stat, badge, select, chart} = ui;
+const $ = s => document.querySelector(s);
+const load = (k, d) => { try{ return JSON.parse(localStorage.getItem('nx-'+k)) ?? d; }catch(e){ return d; } };
+const save = (k, v) => { try{ localStorage.setItem('nx-'+k, JSON.stringify(v)); return true; }catch(e){ return false; } };
+const state = {mine:null, enemy:null, lane:load('lane','Mid'), items:load('items',[]), runes:load('runes',[]), champQuery:'', champTag:'', champAll:[]};
+NX.state = state;
+const kda = m => (+m.k + +m.a) / ((+m.d) || 1);
+const perMin = (m,v) => (+v || 0) / Math.max(1, +m.min || 1);
+const strip = s => esc(String(s ?? '').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim());
+const when = r => r ? `<p class="muted">${r.fetchedAt ? `Kaynak: ${esc(r.source || 'bilinmiyor')}, patch ${esc(r.patchVersion || 'bilinmiyor')}, alınma ${esc(new Date(r.fetchedAt).toLocaleString('tr-TR'))} ` : ''}${badge(r.status)}${r.status === 'stale' ? ' Eski önbellek gösteriliyor.' : ''}${r.status === 'demo' ? ' Bu ekran örnek veri gösteriyor.' : ''}</p>` : '';
+
+function statGrid(hist){
+  const cmp = engine.compare(hist), rec = cmp.recent, d = cmp.delta || {};
+  const none = {none:'Karşılaştırma yok'};
+  return `<div class="grid stats6">` +
+    stat('Kazanma oranı', rec.count ? ui.pct(rec.win) : '—', ui.delta(d.win, {fmt:x => ui.num(x*100,0) + ' puan', eps:.005, ...none})) +
+    stat('KDA', rec.count ? ui.num(rec.kda,2) : '—', ui.delta(d.kda, {d:2, eps:.05, ...none})) +
+    stat('CS / dk', rec.count ? ui.num(rec.cs,1) : '—', ui.delta(d.cs, {d:1, eps:.1, ...none})) +
+    stat('Hasar / dk', rec.count ? ui.num(rec.damage,0) : '—', ui.delta(d.damage, {d:0, eps:50, ...none})) +
+    stat('Görüş skoru', rec.count ? ui.num(rec.vision,0) : '—', ui.delta(d.vision, {d:0, eps:1, ...none})) +
+    stat('Altın / dk', rec.count ? ui.num(rec.gold,0) : '—', ui.delta(d.gold, {d:0, eps:20, ...none})) +
+  `</div>`;
+}
+
+async function champPicker(key, title, view){
+  const r = await data.getChampionData();
+  if(!r.data){ ui.toast('Şampiyon listesi alınamadı. Tekrar dene.'); return; }
+  const all = Object.values(r.data.data || {});
+  ui.modal(`<h2>${esc(title)}</h2><div class="row"><input id="q" placeholder="Ara" aria-label="Şampiyon ara"><select id="tag" aria-label="Rol"><option value="">Tüm roller</option><option value="Mage">Büyücü</option><option value="Assassin">Suikastçı</option><option value="Fighter">Dövüşçü</option><option value="Tank">Tank</option><option value="Marksman">Nişancı</option><option value="Support">Destek</option></select></div><div class="picks" id="list"></div>`);
+  const draw = () => {
+    const q = ($('#q')?.value || '').toLocaleLowerCase('tr'), tag = $('#tag')?.value || '';
+    const el = $('#list'); if(!el) return;
+    const list = all.filter(c => c.name.toLocaleLowerCase('tr').includes(q) && (!tag || (c.tags || []).includes(tag)));
+    el.innerHTML = list.map(c => `<button type="button" data-id="${esc(c.id)}"><img loading="lazy" alt="" src="${esc(data.img('champion', c.image?.full || ''))}">${esc(c.name)}</button>`).join('') || '<p class="muted">Sonuç yok.</p>';
+  };
+  $('#q').oninput = draw; $('#tag').onchange = draw; draw();
+  $('#list').onclick = e => { const b = e.target.closest('button'); if(!b || !b.dataset.id) return; state[key] = r.data.data[b.dataset.id]; $('#modal').close(); view(); };
+}
+
+async function enemyThreats(ch){
+  const r = await data.getChampionDetail(ch.id), d = r.data?.data?.[ch.id];
+  if(!d) return card('Rakibin tehditleri ' + badge(r.status), r.status === 'error' ? ui.errorCard('Rakip verisi alınamadı.') : '<p class="muted">Yetenek verisi yok.</p>');
+  const spells = Array.isArray(d.spells) ? d.spells : [];
+  const list = [['Pasif', d.passive], ...spells.map((s,i) => ['QWER'[i], s])].filter(x => x[1]).map(([k,s]) => `<details><summary>${esc(k)}: ${esc(s.name || '')}${s.cooldownBurn ? ` (bekleme ${esc(s.cooldownBurn)} sn)` : ''}</summary><p>${strip(s.description || '')}</p></details>`).join('');
+  const tips = Array.isArray(d.enemytips) ? d.enemytips : [];
+  return card('Rakibin tehditleri ' + badge(r.status), (list || '<p class="muted">Yetenek bilgisi yok.</p>') + (tips.length ? `<h3>Riot’un ipuçları</h3>${tips.map(t => `<p>${strip(t)}</p>`).join('')}` : '') + when(r));
+}
+
+const screens = {
+  async dashboard(){
+    const [p, h, i] = await Promise.all([data.getPlayerProfile(), data.getMatchHistory(), data.getPlayerInsights()]);
+    if(p.status === 'error' || !p.data) return `<h1>Panel</h1>` + ui.errorCard('Oyuncu profili alınamadı. Bağlantını kontrol et.');
+    const u = p.data, hist = Array.isArray(h.data) ? h.data : [], ins = Array.isArray(i.data) ? i.data : [];
+    const goal = engine.priority(hist);
+    const hero = `<section class="card glass hero"><span class="muted">Oyuncu ${badge(p.status)}</span><h1>${esc(u.name)}#${esc(u.tag)}</h1><p>${esc(u.server)} · ${esc(u.rank)} · ${ui.num(u.lp)} LP</p><p class="muted">Ana rol: ${esc(u.role)} · Ana şampiyon: ${esc(u.champion)} · Maç: ${hist.length}</p>${p.isDemo ? '<p class="muted">Riot hesabı bağlı değil. Gördüğün profil örnektir.</p>' : ''}${h.isCached || h.status === 'stale' ? '<p class="muted">Maç verisi önbellekten geliyor; güncel olmayabilir.</p>' : ''}</section>`;
+    const goalCard = goal ? `<section class="card glass goal"><span class="muted">Öncelikli gelişim hedefi</span><h2>${esc(goal.title)}</h2><p>${esc(goal.detail)}</p><a class="chip" href="${esc(goal.href || '#review')}">Maçları incele</a></section>` : `<section class="card glass goal"><span class="muted">Öncelikli gelişim hedefi</span><h2>Henüz hedef yok</h2><p>İlk maçını oynadıktan sonra burada tek bir hedef görünecek.</p></section>`;
+    const emptyHist = hist.length ? '' : ui.empty('Henüz maç yok. Maçlar geldikçe istatistikler ve hedef burada dolacak.');
+    const insights = card('Öne çıkanlar ' + badge(i.status), ins.length ? ins.map(t => `<p>${esc(t)}</p>`).join('') : '<p class="muted">Henüz içgörü yok.</p>');
+    const quick = `<div class="row">${[['counter','Counter Lab'],['build','Build Lab'],['coach','AI Coach'],['review','Match Review']].map(x => `<button type="button" data-go="${x[0]}">${x[1]}</button>`).join('')}</div>`;
+    const recent = card('Son maçlar ' + badge(h.status), (h.status === 'error' && !hist.length) ? '<p class="muted">Maç geçmişi alınamadı.</p><button type="button" data-act="retry">Tekrar dene</button>' : ui.matchTable(hist));
+    return `<h1>Panel</h1>` + hero + goalCard + statGrid(hist) + emptyHist + insights + quick + recent;
+  },
+  async counter(){
+    const m = await data.getMatchupData();
+    const info = c => c ? `<p><b>${esc(c.name)}</b>, ${esc(c.title || '')}</p><p class="muted">Data Dragon puanları: saldırı ${esc(c.info?.attack)}/10, savunma ${esc(c.info?.defense)}/10, büyü ${esc(c.info?.magic)}/10, oynanış zorluğu ${esc(c.info?.difficulty)}/10</p>` : '';
+    const plan = m.status === 'error' ? ui.errorCard('Eşleşme verisi alınamadı.') : card('Eşleşme istatistiği ' + badge(m.status), '<p>Win rate, pick rate ve örneklem için doğrulanmış bir kaynak bağlı değil. Bu yüzden sayı göstermiyorum.</p>');
+    return `<h1>Counter Lab</h1>` +
+      `<section class="card glass"><div class="row">${select('lane','Koridor',['Top','Jungle','Mid','ADC','Support'],state.lane)}<button type="button" data-pick="mine">${state.mine ? esc(state.mine.name) : 'Şampiyonunu seç'}</button><button type="button" data-pick="enemy">${state.enemy ? esc(state.enemy.name) : 'Rakibi seç'}</button></div></section>` +
+      `<div class="two">${card('Sen', info(state.mine) || '<p class="muted">Henüz seçmedin.</p>')}${card('Rakip', info(state.enemy) || '<p class="muted">Henüz seçmedin.</p>')}</div>` +
+      plan +
+      card('Genel oyun planı', '<p><b>Erken:</b> İlk dalgalarda rakibin ana yeteneğini izle, boşa harcadığında kısa takas yap.</p><p><b>Orta:</b> Roam atmadan önce dalgayı it. Objective başlamadan görüş kur.</p><p><b>Geri çekil:</b> Rakip ormancı görünmüyorsa ve dalga karşı taraftaysa ileride durma.</p><p class="muted">Bunlar maç öncesi genel ilkeler; seçtiğin şampiyonlara özel analiz değil.</p>') +
+      (state.enemy ? await enemyThreats(state.enemy) : card('Rakibin tehditleri', '<p class="muted">Rakibi seçince yetenekleri ve bekleme süreleri burada açılır.</p>'));
+  },
+  async build(){
+    const [it, ru] = await Promise.all([data.getItemData(), data.getRuneData()]);
+    const items = it.data?.data ? Object.entries(it.data.data).filter(([id,x]) => x.gold?.purchasable && x.maps?.['11'] && x.inStore !== false && (x.gold?.total || 0) >= 300).filter((e,i,a) => a.findIndex(f => f[1].name === e[1].name) === i) : [];
+    const runePages = Array.isArray(ru.data) ? ru.data : [];
+    const runeName = id => runePages.flatMap(p => p.slots || []).flatMap(s => s.runes || []).find(r => String(r.id) === String(id))?.name || ('Rune ' + id);
+    const btn = (kind, id, name, src) => `<button type="button" data-${kind}="${esc(id)}" aria-pressed="${state[kind+'s'].includes(String(id))}"><img loading="lazy" alt="" src="${esc(src)}">${esc(name)}</button>`;
+    const itemName = id => it.data?.data?.[id]?.name || ('Item ' + id);
+    const itemCard = card('Itemler ' + badge(it.status), it.status === 'error' && !it.data ? ui.errorCard('Item listesi alınamadı. Bağlantını kontrol et.') : items.length ? `<input id="iq" placeholder="Item ara" aria-label="Item ara"><div class="picks" id="items">${items.map(([id,x]) => btn('item', id, x.name, data.img('item', x.image?.full || ''))).join('')}</div>` : ui.empty('Item listesi boş.'));
+    const runeCard = card('Rune’lar ' + badge(ru.status), ru.status === 'error' && !ru.data ? ui.errorCard('Rune listesi alınamadı. Bağlantını kontrol et.') : runePages.length ? runePages.map(p => `<details><summary>${esc(p.name)}</summary>${(p.slots || []).map(s => `<div class="picks">${(s.runes || []).map(r => btn('rune', r.id, r.name, data.runeImg(r.icon || ''))).join('')}</div>`).join('<hr>')}</details>`).join('') : ui.empty('Rune listesi boş.'));
+    const why = {'Karışık':'Önce hasarını tamamlayan core itemlere odaklan.','Ağır fiziksel':'Zırh veren bir item düşün.','Ağır büyü':'Büyü direnci veren bir item düşün.','Çok iyileşen':'Ağır yara veren bir item düşün.'};
+    return `<h1>Build Lab</h1><div class="row"><button type="button" data-pick="mine">${state.mine ? esc(state.mine.name) : 'Şampiyon seç'}</button>${select('threat','Rakip takım',Object.keys(why),load('threat','Karışık'))}</div>` +
+      card('Ne düşünmelisin', `<p id="why"></p>`) +
+      card('Seçimin', `<p>${state.items.length ? state.items.map(id => esc(itemName(id))).join(', ') : 'Item seçmedin.'}</p><p>${state.runes.length ? state.runes.map(id => esc(runeName(id))).join(', ') : 'Rune seçmedin.'}</p><div class="row"><button type="button" data-act="save">Kaydet</button><button type="button" data-act="clear">Temizle</button></div>`) +
+      itemCard + runeCard +
+      '<p class="muted">Bu ekran item ve rune seçimini kaydetmene yardım eder. Doğrulanmış bir istatistik kaynağı olmadan win rate, pick rate veya “en iyi build” göstermez.</p>';
+  },
+  async match(id){
+    const r = await data.getMatchDetails(id), m = r.data;
+    if(!m){
+      if(r.status === 'error') return `<h1>Maç</h1>` + ui.errorCard('Maç detayı alınamadı.');
+      return `<h1>Maç</h1>` + card('Maç bulunamadı', '<a class="chip" href="#review">Maç listesine dön</a>');
+    }
+    const [it, ru, su] = await Promise.all([data.getItemData(), data.getRuneData(), data.getSummonerData()]);
+    const items = it.data?.data || {};
+    const runes = {};
+    (Array.isArray(ru.data) ? ru.data : []).forEach(p => (p.slots || []).forEach(s => (s.runes || []).forEach(x => { runes[String(x.id)] = x; })));
+    const spells = su.data?.data || {};
+    const itemIcon = id => {
+      const x = items[String(id)];
+      if(!x) return `<span class="icon">Bilinmeyen item (${esc(id)})</span>`;
+      return `<span class="icon"><img loading="lazy" alt="" src="${esc(data.img('item', x.image?.full || ''))}">${esc(x.name || '')}</span>`;
+    };
+    const playerCard = p => {
+      const team = p.teamId === 100 ? 'Mavi' : 'Kırmızı';
+      const itemsHtml = [0,1,2,3,4,5,6].map(i => +p['item'+i]).filter(id => id > 0).map(itemIcon).join('') || '<span class="muted">Item yok</span>';
+      const runeId = p.perks?.styles?.[0]?.selections?.[0]?.perk ?? (Array.isArray(p.runes) ? p.runes[0] : null);
+      const rune = runeId ? runes[String(runeId)] : null;
+      const runeHtml = rune ? `<span class="icon"><img loading="lazy" alt="" src="${esc(data.runeImg(rune.icon || ''))}">${esc(rune.name || '')}</span>` : '<span class="muted">Rune bilgisi yok</span>';
+      const spellHtml = [p.summoner1Id, p.summoner2Id].filter(Boolean).map(sid => {
+        const s = spells[String(sid)];
+        return s ? `<span class="icon"><img loading="lazy" alt="" src="${esc(data.img('spell', s.image?.full || ''))}">${esc(s.name || '')}</span>` : `<span class="icon">Sihirdar büyüsü ${esc(sid)}</span>`;
+      }).join('') || '<span class="muted">Büyü bilgisi yok</span>';
+      return `<article class="player ${p.teamId === 100 ? 'blue' : 'red'}"><header><b>${esc(p.championName || 'Bilinmeyen')}</b> <span class="muted">${team} · ${ui.num(p.kills)}/${ui.num(p.deaths)}/${ui.num(p.assists)} · ${ui.num(p.goldEarned)} altın · ${ui.num(p.totalDamageDealtToChampions)} hasar · ${ui.num(p.visionScore)} görüş</span></header><div class="icons"><span class="muted">Itemler:</span>${itemsHtml}</div><div class="icons"><span class="muted">Rune:</span>${runeHtml}</div><div class="icons"><span class="muted">Büyüler:</span>${spellHtml}</div></article>`;
+    };
+    const players = Array.isArray(m.players) ? m.players : [];
+    const playersCard = card('10 oyuncu', (players.length ? `<div class="players">${players.map(playerCard).join('')}</div>` : '<p class="muted">Oyuncu listesi yok.</p>') + (it.status === 'error' ? '<p class="muted">Item adları alınamadı; bilinmeyen itemler kimlikle gösteriliyor.</p>' : ''));
+    const csPerMin = ui.num(perMin(m, m.cs), 1);
+    return `<p><a class="chip" href="#review">← Maçlar</a></p><h1>${esc(m.champion)}, ${m.win ? 'galibiyet' : 'yenilgi'} ${badge(r.status)}</h1>` + when(r) +
+      `<div class="grid stats6">${stat('K/D/A', `${ui.num(m.k)}/${ui.num(m.d)}/${ui.num(m.a)}`)}${stat('CS', ui.num(m.cs))}${stat('CS / dk', csPerMin)}${stat('Hasar', ui.num(m.damage))}${stat('Altın', ui.num(m.gold))}${stat('Görüş', ui.num(m.vision))}</div>` +
+      card('Özet', `<p>${(+m.d || 0) > 4 ? `${ui.num(m.d)} kez öldün. En çok burayı düzeltmen gerekiyor.` : `Sadece ${ui.num(m.d)} kez öldün, hayatta kalman iyiydi.`} Dakikada ${csPerMin} CS aldın.</p>`) +
+      playersCard +
+      card('Sonraki maç için üç hedef', '<p>Dakikada en az 7 CS hedefle.<br>En fazla 4 kez öl.<br>Her objective öncesi görüş kur.</p><p class="muted">Zaman çizelgesi verisi olmadığı için olay sırası gösterilmiyor.</p>');
+  },
+  async profile(){
+    const [p, h] = await Promise.all([data.getPlayerProfile(), data.getMatchHistory()]);
+    if(p.status === 'error' || !p.data) return `<h1>Profil</h1>` + ui.errorCard('Profil alınamadı. Bağlantını kontrol et.');
+    const hist = Array.isArray(h.data) ? h.data : [], u = p.data;
+    const o = [...hist].reverse();
+    const trendHtml = o.length ? card('Gidişat', `<div class="two"><div>${chart(o.map(m => kda(m)), 'KDA')}</div><div>${chart(o.map(m => perMin(m, m.cs)), 'CS/dk')}</div></div>`) : '';
+    const names = [...new Set(hist.map(m => m.champion))];
+    const rows = names.map(n => {
+      const l = hist.filter(m => m.champion === n), s = engine.stats(l);
+      return `<tr><td data-label="Şampiyon">${esc(n)}</td><td data-label="Maç">${ui.num(s.count)}</td><td data-label="Kazanma">${ui.pct(s.win)}</td><td data-label="KDA">${ui.num(s.kda,2)}</td></tr>`;
+    }).join('');
+    const comp = card('Şampiyon karşılaştırması', names.length ? `<div class="scroll"><table class="table-cards"><thead><tr><th>Şampiyon</th><th>Maç</th><th>Kazanma</th><th>KDA</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">Henüz maç yok.</p>');
+    return `<h1>${esc(u.name)}#${esc(u.tag)} ${badge(p.status)}</h1>${when(p)}${statGrid(hist)}${hist.length ? '' : ui.empty('Henüz maç yok. İstatistikler maç oynadıkça dolacak.')}${trendHtml}${comp}`;
+  }
+};
+
+Object.assign(screens, NX.extra);
+
+function bind(route){
+  if(route === 'counter'){
+    const lane = $('#lane');
+    if(lane) lane.onchange = () => { state.lane = lane.value; save('lane', lane.value); };
+  }
+  if(route === 'build'){
+    const why = {'Karışık':'Önce hasarını tamamlayan core itemlere odaklan.','Ağır fiziksel':'Zırh veren bir item düşün.','Ağır büyü':'Büyü direnci veren bir item düşün.','Çok iyileşen':'Ağır yara veren bir item düşün.'};
+    const th = $('#threat');
+    if(th){ const f = () => { save('threat', th.value); const el = $('#why'); if(el) el.textContent = why[th.value] || ''; }; th.onchange = f; f(); }
+    const iq = $('#iq');
+    if(iq) iq.oninput = e => document.querySelectorAll('#items button').forEach(b => { b.hidden = !b.textContent.toLocaleLowerCase('tr').includes(e.target.value.toLocaleLowerCase('tr')); });
+  }
+}
+
+async function render(){
+  const raw = location.hash.slice(1) || 'dashboard';
+  const i = raw.indexOf('-');
+  const name = i < 0 ? raw : raw.slice(0, i), id = i < 0 ? undefined : raw.slice(i + 1);
+  const route = screens[name] ? name : 'dashboard';
+  const navRoute = route === 'match' ? 'review' : ['coach','champions','champion','profile','settings'].includes(route) ? 'more' : route;
+  const view = $('#view');
+  document.querySelectorAll('#nav a').forEach(a => {
+    if(a.getAttribute('href') === '#' + navRoute) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
+  view.innerHTML = ui.loading();
+  let html;
+  try{ html = await screens[route](id); }
+  catch(e){ console.error(e); view.innerHTML = ui.errorCard('Ekran yüklenemedi. Tekrar dene.'); return; }
+  view.innerHTML = html || ui.empty('İçerik yok.');
+  try{ bind(route); }catch(e){ console.error(e); }
+  if(NX.binds && NX.binds[route]){ try{ NX.binds[route](render); }catch(e){ console.error(e); } }
+}
+NX.render = render;
+
+$('#view').onclick = e => {
+  const b = e.target.closest('button'); if(!b) return;
+  const d = b.dataset;
+  if(d.go){ location.hash = d.go; return; }
+  if(d.pick){ champPicker(d.pick, d.pick === 'mine' ? 'Şampiyonun' : 'Rakip', render); return; }
+  if(d.fav){
+    const l = load('fav', []), id = d.fav, on = !l.includes(id);
+    save('fav', on ? [...l, id] : l.filter(x => x !== id));
+    ui.toast(on ? 'Favorilere eklendi' : 'Favorilerden çıkarıldı');
+    render();
+    return;
+  }
+  for(const k of ['item','rune']) if(d[k]){
+    const l = state[k+'s'], i = l.indexOf(d[k]);
+    i < 0 ? l.push(d[k]) : l.splice(i, 1);
+    b.setAttribute('aria-pressed', String(i < 0));
+    ui.toast(i < 0 ? 'Eklendi' : 'Çıkarıldı');
+  }
+  if(d.act === 'save'){ const ok = save('items', state.items) && save('runes', state.runes); ui.toast(ok ? 'Build kaydedildi' : 'Kaydedilemedi'); render(); }
+  if(d.act === 'clear'){ state.items = []; state.runes = []; save('items', []); save('runes', []); render(); }
+  if(d.act === 'retry'){ render(); }
+  if(d.act === 'wipe'){
+    ui.modal('<h2>Kayıtlarımı sil</h2><p><code>nx-</code> ile başlayan tüm yerel kayıtlar, önbellek ve ayarlar silinecek. Bu işlem geri alınamaz.</p><div class="row"><button type="button" id="yes">Sil</button><button type="button" id="no">Vazgeç</button></div>');
+    const yes = $('#yes'), no = $('#no');
+    if(yes) yes.onclick = () => {
+      NX.clearAll?.();
+      state.items = []; state.runes = []; state.mine = null; state.enemy = null; state.lane = 'Mid'; state.champQuery = ''; state.champTag = '';
+      document.body.classList.remove('calm');
+      $('#modal').close();
+      render();
+      ui.toast('Tüm kayıtlar silindi');
+    };
+    if(no) no.onclick = () => $('#modal').close();
+  }
+};
+
+$('#nav').innerHTML = [['dashboard','Panel'],['counter','Counter'],['build','Build'],['review','Maçlar'],['more','Daha fazla']].map(x => `<a href="#${x[0]}">${x[1]}</a>`).join('');
+document.body.classList.toggle('calm', load('calm', false));
+addEventListener('hashchange', render);
+render();
+})();

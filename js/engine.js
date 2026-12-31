@@ -1,0 +1,71 @@
+window.NX = window.NX || {};
+(() => {
+const fin = n => typeof n === 'number' && Number.isFinite(n);
+const avg = (l,f) => { if(!l || !l.length) return null; const vals = l.map(f).filter(fin); return vals.length ? vals.reduce((s,v) => s+v, 0) / vals.length : null; };
+const kda = m => (m.k + m.a) / (m.d || 1);
+const perMin = (m,v) => v / Math.max(1, m.min || 0);
+const stats = list => {
+  const l = (list || []).filter(Boolean);
+  if(!l.length) return {count:0, win:null, kda:null, cs:null, damage:null, vision:null, gold:null};
+  return {count:l.length, win:avg(l,m=>+m.win), kda:avg(l,kda), cs:avg(l,m=>perMin(m,m.cs)), damage:avg(l,m=>perMin(m,m.damage)), vision:avg(l,m=>m.vision), gold:avg(l,m=>perMin(m,m.gold))};
+};
+NX.engine = {
+  stats,
+  compare(all){
+    const l = (all || []).filter(Boolean);
+    if(l.length < 2) return {recent:stats(l), prev:null, delta:null};
+    const mid = Math.ceil(l.length / 2);
+    const recent = stats(l.slice(0, mid)), prev = stats(l.slice(mid));
+    const delta = {};
+    for(const k of ['win','kda','cs','damage','vision','gold']) delta[k] = fin(recent[k]) && fin(prev[k]) ? recent[k] - prev[k] : null;
+    return {recent, prev, delta};
+  },
+  priority(all){
+    const l = (all || []).filter(Boolean);
+    if(!l.length) return null;
+    const s = stats(l), deaths = avg(l,m=>m.d), out = [];
+    if(fin(deaths) && deaths >= 4) out.push({score:(deaths - 4) * 2 + 2, title:'Ölüm sayısını azalt', detail:`Maç başına ortalama ${deaths.toFixed(1)} ölüm var. Hedef: maç başına 4 ve altı.`, href:'#review'});
+    if(fin(s.cs) && s.cs < 7) out.push({score:(7 - s.cs) * 2 + 1, title:'CS/dk hedefini yükselt', detail:`Ortalaman dakikada ${s.cs.toFixed(1)} CS. Hedef: dakikada 7 CS.`, href:'#review'});
+    if(fin(s.vision) && s.vision < 20) out.push({score:(20 - s.vision) / 5 + 1, title:'Görüş skorunu artır', detail:`Maç başına ortalama görüş skoru ${Math.round(s.vision)}. Hedef: 20 ve üstü.`, href:'#review'});
+    if(fin(s.kda) && s.kda < 2) out.push({score:(2 - s.kda) * 2, title:'KDA değerini yükselt', detail:`Ortalama KDA ${s.kda.toFixed(2)}. Hedef: 2 ve üstü.`, href:'#review'});
+    if(!out.length) out.push({score:0, title:'İstikrarı koru', detail:`Son ${s.count} maçta belirgin bir zayıflık yok. En güçlü yanını koruyup her maçtan bir ders çıkar.`, href:'#review'});
+    return out.sort((a,b) => b.score - a.score)[0];
+  },
+  performance(all, n){
+    const l = (all || []).slice(0, n), half = Math.floor(l.length / 2);
+    let trend = 'Yetersiz veri';
+    if(l.length >= 4){
+      const a = avg(l.slice(0, half), kda), b = avg(l.slice(-half), kda);
+      if(fin(a) && fin(b)){ const diff = a - b; trend = diff > 0.5 ? 'Yükseliyor' : diff < -0.5 ? 'Düşüyor' : 'Sabit'; }
+    }
+    const s = stats(l);
+    return {count:l.length, enough:l.length >= n, win:s.win, kda:s.kda, cs:s.cs, trend};
+  },
+  review(m, all){
+    const out = [], list = (all || []).filter(Boolean), cs = perMin(m, m.cs);
+    const base = avg(list.length ? list : [m], x => perMin(x, x.cs));
+    const vis = perMin(m, m.vision);
+    if(fin(base) && cs >= base && !m.win) out.push('Farmın ortalamanın üstünde ama maç gitti. Farmı objective baskısına çevirmeye bak.');
+    if(fin(base) && cs < base) out.push(`CS/dk ${cs.toFixed(1)}, ortalaman ${base.toFixed(1)}. İlk 10 dakikada kaçan dalgalara bak.`);
+    if((+m.d || 0) >= 6) out.push(`${+m.d} ölüm var. Ormancı görünmezken ileri takas yapma.`);
+    if(fin(vis) && vis < 0.7) out.push('Görüş skorun dakikada 0,7’nin altında. Recall’da kontrol totemi al.');
+    return out.length ? out : ['Bu verilerde belirgin bir zayıflık görünmüyor.'];
+  },
+  coach(c){
+    const r = [], add = (p,s,a,w,k,n) => r.push({p,s,a,w,k,n});
+    if(c.deaths >= 3) add(0,'Art arda ölüyorsun.','Güvenli farm al, tek başına takas yapma.','Her ölüm rakibe altın ve dalga verir.','Fazla pasif kalırsan kule baskı yer.','Item farkı.');
+    if(c.jungle === 'Görünmüyor') add(1,'Rakip ormancı kayıp.','Nehre görüşsüz girme.','Sayı üstünlüğüyle yakalanabilirsin.','Biraz CS kaçırabilirsin.','Totem süresi ve yan koridorlar.');
+    if(c.objective !== 'Yok') add(c.match === 'Geride' ? 2 : 1, `${c.objective} yaklaşıyor.`, c.match === 'Geride' ? 'Görüş kur, avantaj yoksa savaşı zorlama.' : 'Dalgayı önceden it ve takımla git.', 'Erken gelen taraf alanı kontrol eder.', 'Geç kalırsan tek tek yakalanırsın.', 'Takımın canı ve ultileri.');
+    if(c.match === 'Önde') add(2,'Öndesin.','Kill kovalamak yerine kule ve objective al.','Avantaj kalıcı kaynağa dönmeli.','Tek başına ilerlemek shutdown verir.','Haritada görünmeyen rakipler.');
+    add(3,`${c.phase} oyun.`,{Erken:'Dalga yönetimine ve son vuruşlara odaklan.',Orta:'Yan dalgayı itip objective’e dön.',Geç:'Takımdan ayrılma, pozisyonunu arkada kur.'}[c.phase],'Bu aşamada en sık değer üreten iş bu.','Duruma göre önceliğin değişebilir.','Sıradaki objective zamanı.');
+    return r.sort((a,b) => a.p - b.p);
+  },
+  composition(champs){
+    if(!champs || !champs.length) return {type:'Veri yok', tanks:0, note:'Rakip seçilince hesaplanır.'};
+    const phys = champs.reduce((s,c) => s + (c.info?.attack || 0), 0), magic = champs.reduce((s,c) => s + (c.info?.magic || 0), 0);
+    const tanks = champs.filter(c => (c.tags || []).includes('Tank')).length;
+    const type = phys > magic * 1.3 ? 'Fiziksel ağırlıklı' : magic > phys * 1.3 ? 'Büyü ağırlıklı' : 'Karışık';
+    return {type, tanks, note:{'Fiziksel ağırlıklı':'Zırh önceliklendir.','Büyü ağırlıklı':'Büyü direnci önceliklendir.','Karışık':'Tek tip dirence yüklenme.'}[type] + (tanks >= 2 ? ' İki veya daha fazla tank var, delici item düşün.' : '')};
+  }
+};
+})();
