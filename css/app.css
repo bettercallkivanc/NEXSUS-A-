@@ -80,6 +80,9 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 .state{border-left:3px solid var(--muted)}
 .state.error{border-left-color:var(--bad)}
 .state.info{border-left-color:var(--ice)}
+.timeline{list-style:none;margin:0 0 8px;padding:0;display:grid;gap:6px}
+.timeline li{display:flex;gap:10px;align-items:baseline;border-bottom:1px solid var(--line);padding:4px 0;font-size:13px}
+.timeline li span{flex:0 0 44px;font-variant-numeric:tabular-nums}
 .chip{display:inline-flex;align-items:center;min-height:var(--tap);padding:6px 12px;color:var(--ice);text-decoration:none;border:1px solid var(--line);border-radius:99px;font-size:13px;margin:2px 0}
 details summary{cursor:pointer;padding:8px 0;min-height:var(--tap);display:flex;align-items:center;gap:6px}
 #legal{max-width:1150px;margin:0 auto;padding:0 var(--s) calc(96px + env(safe-area-inset-bottom));color:var(--muted);font-size:12px;line-height:1.55}

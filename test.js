@@ -25,6 +25,13 @@ const res=(status,body)=>({ok:status===200,status,headers:{get:()=>null},json:as
   assert(NX.ui.chart([1],'KDA').includes('<svg'));
   assert(NX.ui.matchTable([]).includes('maç yok'));
   assert(NX.ui.matchTable([{id:1,champion:'<b>Ahri</b>',win:true,k:1,d:2,a:3,cs:100,min:20,role:'Mid',date:'2026-12-30'}]).includes('&lt;b&gt;Ahri&lt;/b&gt;'));
+  const tl=NX.engine.timeline({players:[{puuid:'me',championName:'Ahri',teamId:100},{puuid:'x',championName:'Jax',teamId:200}]},{info:{frames:[{events:[{type:'ELITE_MONSTER_KILL',timestamp:300000,killerId:2,assistingParticipantIds:[1],monsterType:'DRAGON',teamId:100},{type:'CHAMPION_KILL',timestamp:120000,killerId:2,victimId:1,assistingParticipantIds:[]},{type:'BUILDING_KILL',timestamp:200000,teamId:100,buildingType:'TOWER_BUILDING',laneType:'MID_LANE'}]}]}},'me');
+  assert.equal(tl.events.length,3);assert.equal(tl.events[0].kind,'death');assert.equal(tl.earlyDeaths,1);assert.equal(tl.myObjectives,1);assert.equal(tl.teamObjectives,1);
+  assert.equal(NX.engine.timeline({players:[]},{},'me').hasData,false);
+  assert(NX.ui.errorText({code:'not_found'}).includes('bulunamadı'));
+  assert(NX.ui.errorText({code:'auth'}).includes('anahtar'));
+  assert(NX.ui.errorText({code:'rate_limit',retryAfter:9}).includes('9 saniye'));
+  store['nx-acct-tr1-ad#tr1']='x';store['nx-other']='y';NX.clearAccount('tr1','Ad#TR1');assert(!store['nx-acct-tr1-ad#tr1']);assert(store['nx-other']);
   NX.clearAll();assert(!Object.keys(store).some(k=>k.startsWith('nx-')));
   console.log('Testler geçti');
 })();

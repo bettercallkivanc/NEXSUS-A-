@@ -47,13 +47,27 @@ const demoPlayers = m => {
     mate(10,200,'Lulu',1,5,13,8800,7100,49,[3860,3002,3107,2055,0,0,0],8214,4,3)
   ];
 };
+const PLATFORMS = {TR:'tr1',EUW:'euw1',EUNE:'eun1',NA:'na1',KR:'kr',JP:'jp1',BR:'br1',OCE:'oc1'};
+// Örnek zaman çizelgesi (Riot timeline yanıtıyla aynı alan adları).
+const demoRawTimeline = m => ({info:{frames:[{timestamp:0, events:[
+  {type:'CHAMPION_KILL', timestamp:5*60000, killerId:6, victimId:1, assistingParticipantIds:[]},
+  ...(m.d >= 2 ? [{type:'CHAMPION_KILL', timestamp:12*60000, killerId:8, victimId:1, assistingParticipantIds:[6]}] : []),
+  {type:'ELITE_MONSTER_KILL', timestamp:8*60000, killerId:3, assistingParticipantIds:[1,4], monsterType:'DRAGON', teamId:100},
+  {type:'BUILDING_KILL', timestamp:15*60000, teamId:100, buildingType:'TOWER_BUILDING', laneType:'MID_LANE'},
+  {type:'ELITE_MONSTER_KILL', timestamp:22*60000, killerId:7, assistingParticipantIds:[], monsterType:'RIFT_HERALD', teamId:200}
+]}]}});
 NX.data = {
   getChampionDetail: id => staticData('champion/'+encodeURIComponent(id)),
   // Sahte sağlayıcı. Gerçek sürümde NX.API doluysa riot.js aynı imzayla sunucuya istek atar.
   findAccount: async id => { await NX.wait(400); if(!/^[^#]{3,16}#[^#]{3,5}$/.test(id)) return {data:null, message:'Riot ID biçimi GameName#TagLine olmalı.'}; return id.toLowerCase()==='demooyuncu#tr1'?{data:{id}}:{data:null, message:'Örnek sağlayıcıda bulunamadı. Gerçek Riot araması yapılmadı.'}; },
   getPlayerProfile: () => demo({name:'DemoOyuncu', tag:'TR1', server:'TR', rank:'Gold II', lp:47, role:'Mid', champion:'Ahri'}),
   getMatchHistory: () => demo(matches),
-  getMatchDetails: id => { const m = matches.find(x => x.id === +id); return demo(m ? {...m, players:demoPlayers(m)} : null); },
+  getMatchDetails: id => { const m = matches.find(x => x.id === +id); if(!m) return demo(null); const players = demoPlayers(m), detail = {...m, players}; return demo({...detail, timeline: NX.engine ? NX.engine.timeline(detail, demoRawTimeline(m), 'demo-me') : null}); },
+  platformFor: srv => PLATFORMS[srv] || '',
+  getSyncInfo: () => null,
+  syncNow: async () => null,
+  unlinkAccount: () => {},
+  removeAccount: () => {},
   getChampionData: () => staticData('champion'),
   getItemData: () => staticData('item'),
   getRuneData: () => staticData('runesReforged'),

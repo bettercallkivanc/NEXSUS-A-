@@ -50,10 +50,11 @@ async function enemyThreats(ch){
 const screens = {
   async dashboard(){
     const [p, h, i] = await Promise.all([data.getPlayerProfile(), data.getMatchHistory(), data.getPlayerInsights()]);
-    if(p.status === 'error' || !p.data) return `<h1>Panel</h1>` + ui.errorCard('Oyuncu profili alınamadı. Bağlantını kontrol et.');
+    if(p.status === 'error' || !p.data) return `<h1>Panel</h1>` + ui.errorCard(ui.errorText(p));
     const u = p.data, hist = Array.isArray(h.data) ? h.data : [], ins = Array.isArray(i.data) ? i.data : [];
+    const sync = h.sync || p.sync || data.getSyncInfo?.();
     const goal = engine.priority(hist);
-    const hero = `<section class="card glass hero"><span class="muted">Oyuncu ${badge(p.status)}</span><h1>${esc(u.name)}#${esc(u.tag)}</h1><p>${esc(u.server)} · ${esc(u.rank)} · ${ui.num(u.lp)} LP</p><p class="muted">Ana rol: ${esc(u.role)} · Ana şampiyon: ${esc(u.champion)} · Maç: ${hist.length}</p>${p.isDemo ? '<p class="muted">Riot hesabı bağlı değil. Gördüğün profil örnektir.</p>' : ''}${h.isCached || h.status === 'stale' ? '<p class="muted">Maç verisi önbellekten geliyor; güncel olmayabilir.</p>' : ''}</section>`;
+    const hero = `<section class="card glass hero"><span class="muted">Oyuncu ${badge(p.status)}</span><h1>${esc(u.name)}#${esc(u.tag)}</h1><p>${esc(u.server)} · ${esc(u.rank)} · ${ui.num(u.lp)} LP</p><p class="muted">Ana rol: ${esc(u.role)} · Ana şampiyon: ${esc(u.champion)} · Maç: ${hist.length}</p>${p.isDemo ? '<p class="muted">Riot hesabı bağlı değil. Gördüğün profil örnektir.</p>' : ''}${h.isCached || h.status === 'stale' ? '<p class="muted">Maç verisi önbellekten geliyor; güncel olmayabilir.</p>' : ''}${ui.syncInfo(sync)}${NX.API && (sync || load('linked', null)) ? '<div class="row"><button type="button" data-act="sync">Yenile</button></div>' : ''}</section>`;
     const goalCard = goal ? `<section class="card glass goal"><span class="muted">Öncelikli gelişim hedefi</span><h2>${esc(goal.title)}</h2><p>${esc(goal.detail)}</p><a class="chip" href="${esc(goal.href || '#review')}">Maçları incele</a></section>` : `<section class="card glass goal"><span class="muted">Öncelikli gelişim hedefi</span><h2>Henüz hedef yok</h2><p>İlk maçını oynadıktan sonra burada tek bir hedef görünecek.</p></section>`;
     const emptyHist = hist.length ? '' : ui.empty('Henüz maç yok. Maçlar geldikçe istatistikler ve hedef burada dolacak.');
     const insights = card('Öne çıkanlar ' + badge(i.status), ins.length ? ins.map(t => `<p>${esc(t)}</p>`).join('') : '<p class="muted">Henüz içgörü yok.</p>');
@@ -91,7 +92,7 @@ const screens = {
   async match(id){
     const r = await data.getMatchDetails(id), m = r.data;
     if(!m){
-      if(r.status === 'error') return `<h1>Maç</h1>` + ui.errorCard('Maç detayı alınamadı.');
+      if(r.status === 'error') return `<h1>Maç</h1>` + ui.errorCard(r.code ? ui.errorText(r) : 'Maç detayı alınamadı.');
       return `<h1>Maç</h1>` + card('Maç bulunamadı', '<a class="chip" href="#review">Maç listesine dön</a>');
     }
     const [it, ru, su] = await Promise.all([data.getItemData(), data.getRuneData(), data.getSummonerData()]);
@@ -119,16 +120,31 @@ const screens = {
     const players = Array.isArray(m.players) ? m.players : [];
     const playersCard = card('10 oyuncu', (players.length ? `<div class="players">${players.map(playerCard).join('')}</div>` : '<p class="muted">Oyuncu listesi yok.</p>') + (it.status === 'error' ? '<p class="muted">Item adları alınamadı; bilinmeyen itemler kimlikle gösteriliyor.</p>' : ''));
     const csPerMin = ui.num(perMin(m, m.cs), 1);
+    const tl = m.timeline;
+    const clock = ms => { const s = Math.max(0, Math.floor((+ms || 0) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+    const teamName = id => id === 100 ? 'Mavi' : id === 200 ? 'Kırmızı' : '';
+    const eventText = e => {
+      if(e.kind === 'death') return `${e.killer} → ${e.victim}${e.assists.length ? ` (yardım: ${e.assists.join(', ')})` : ''}`;
+      if(e.kind === 'tower') return `${teamName(e.teamId)} takım kule yıktı${e.lane ? ` (${e.lane})` : ''}`;
+      if(e.kind === 'objective') return `${teamName(e.teamId)} takım ${e.monster} aldı${e.mine ? ' · sen katıldın' : ''}`;
+      return '';
+    };
+    const tlCard = !tl ? card('Zaman çizelgesi', r.timelineError ? ui.errorCard(ui.errorText(r.timelineError)) : '<p class="muted">Zaman çizelgesi verisi yok.</p>') :
+      (Array.isArray(tl.events) && tl.events.length ? card('Zaman çizelgesi', `<ol class="timeline">${tl.events.map(e => `<li><span class="muted">${clock(e.t)}</span> ${esc(eventText(e))}</li>`).join('')}</ol><p class="muted">Veri alanı: timeline <code>info.frames[].events[]</code>; olay türleri <code>CHAMPION_KILL</code>, <code>BUILDING_KILL</code> (TOWER_BUILDING), <code>ELITE_MONSTER_KILL</code>. Sıra <code>timestamp</code> (ms) değerine göre.</p>`) : card('Zaman çizelgesi', '<p class="muted">Zaman çizelgesinde olay yok.</p>'));
+    const objCard = tl ? card('Objective katılımı', `<p>${ui.num(tl.myObjectives)} / ${ui.num(tl.teamObjectives)} takım objective’inde yer aldın.</p><p class="muted">Veri alanı: <code>ELITE_MONSTER_KILL</code> olaylarında <code>teamId</code>, <code>killerId</code> ve <code>assistingParticipantIds</code>. Takımın objective sayısı ile senin katıldığın sayı karşılaştırılır.</p>`) : card('Objective katılımı', '<p class="muted">Objective verisi için zaman çizelgesi gerekli.</p>');
+    const earlyCard = tl ? card('Erken ölümler', `<p>İlk 14 dakikada ${ui.num(tl.earlyDeaths)} ölüm (toplam ${ui.num(tl.deaths)}).</p><p class="muted">Veri alanı: <code>CHAMPION_KILL</code> olaylarında <code>victimId</code> senin oyuncu numarana eşit ve <code>timestamp</code> ≤ 840000 ms.</p>`) : card('Erken ölümler', '<p class="muted">Erken ölüm verisi için zaman çizelgesi gerekli.</p>');
+    const fieldsCard = card('Dakika başına değerler hangi alandan?', '<p class="muted">CS/dk: <code>info.participants[].totalMinionsKilled + neutralMinionsKilled</code> ÷ <code>info.gameDuration/60</code>. Hasar/dk: <code>totalDamageDealtToChampions</code> ÷ aynı süre. Altın/dk: <code>goldEarned</code> ÷ aynı süre. Görüş skoru: <code>visionScore</code> (maç toplamı). Rol: <code>teamPosition</code>.</p>');
     return `<p><a class="chip" href="#review">← Maçlar</a></p><h1>${esc(m.champion)}, ${m.win ? 'galibiyet' : 'yenilgi'} ${badge(r.status)}</h1>` + when(r) +
       `<div class="grid stats6">${stat('K/D/A', `${ui.num(m.k)}/${ui.num(m.d)}/${ui.num(m.a)}`)}${stat('CS', ui.num(m.cs))}${stat('CS / dk', csPerMin)}${stat('Hasar', ui.num(m.damage))}${stat('Altın', ui.num(m.gold))}${stat('Görüş', ui.num(m.vision))}</div>` +
       card('Özet', `<p>${(+m.d || 0) > 4 ? `${ui.num(m.d)} kez öldün. En çok burayı düzeltmen gerekiyor.` : `Sadece ${ui.num(m.d)} kez öldün, hayatta kalman iyiydi.`} Dakikada ${csPerMin} CS aldın.</p>`) +
-      playersCard +
-      card('Sonraki maç için üç hedef', '<p>Dakikada en az 7 CS hedefle.<br>En fazla 4 kez öl.<br>Her objective öncesi görüş kur.</p><p class="muted">Zaman çizelgesi verisi olmadığı için olay sırası gösterilmiyor.</p>');
+      tlCard + `<div class="two">${objCard}${earlyCard}</div>` + fieldsCard + playersCard +
+      card('Sonraki maç için üç hedef', '<p>Dakikada en az 7 CS hedefle.<br>En fazla 4 kez öl.<br>Her objective öncesi görüş kur.</p><p class="muted">Bu hedefler genel ilkelerdir; maç verisinden hesaplanan öneriler PART 06’da eklenecek.</p>');
   },
   async profile(){
     const [p, h] = await Promise.all([data.getPlayerProfile(), data.getMatchHistory()]);
-    if(p.status === 'error' || !p.data) return `<h1>Profil</h1>` + ui.errorCard('Profil alınamadı. Bağlantını kontrol et.');
+    if(p.status === 'error' || !p.data) return `<h1>Profil</h1>` + ui.errorCard(ui.errorText(p));
     const hist = Array.isArray(h.data) ? h.data : [], u = p.data;
+    const sync = h.sync || p.sync || data.getSyncInfo?.();
     const o = [...hist].reverse();
     const trendHtml = o.length ? card('Gidişat', `<div class="two"><div>${chart(o.map(m => kda(m)), 'KDA')}</div><div>${chart(o.map(m => perMin(m, m.cs)), 'CS/dk')}</div></div>`) : '';
     const names = [...new Set(hist.map(m => m.champion))];
@@ -137,7 +153,7 @@ const screens = {
       return `<tr><td data-label="Şampiyon">${esc(n)}</td><td data-label="Maç">${ui.num(s.count)}</td><td data-label="Kazanma">${ui.pct(s.win)}</td><td data-label="KDA">${ui.num(s.kda,2)}</td></tr>`;
     }).join('');
     const comp = card('Şampiyon karşılaştırması', names.length ? `<div class="scroll"><table class="table-cards"><thead><tr><th>Şampiyon</th><th>Maç</th><th>Kazanma</th><th>KDA</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">Henüz maç yok.</p>');
-    return `<h1>${esc(u.name)}#${esc(u.tag)} ${badge(p.status)}</h1>${when(p)}${statGrid(hist)}${hist.length ? '' : ui.empty('Henüz maç yok. İstatistikler maç oynadıkça dolacak.')}${trendHtml}${comp}`;
+    return `<h1>${esc(u.name)}#${esc(u.tag)} ${badge(p.status)}</h1>${when(p)}${ui.syncInfo(sync)}${NX.API && (sync || load('linked', null)) ? '<div class="row"><button type="button" data-act="sync">Yenile</button></div>' : ''}${statGrid(hist)}${hist.length ? '' : ui.empty('Henüz maç yok. İstatistikler maç oynadıkça dolacak.')}${trendHtml}${comp}`;
   }
 };
 
@@ -199,6 +215,16 @@ $('#view').onclick = e => {
   if(d.act === 'save'){ const ok = save('items', state.items) && save('runes', state.runes); ui.toast(ok ? 'Build kaydedildi' : 'Kaydedilemedi'); render(); }
   if(d.act === 'clear'){ state.items = []; state.runes = []; save('items', []); save('runes', []); render(); }
   if(d.act === 'retry'){ render(); }
+  if(d.act === 'sync'){
+    if(!NX.API){ ui.toast('Riot hesabı bağlı değil'); return; }
+    b.disabled = true; ui.toast('Senkronize ediliyor…');
+    Promise.resolve(data.syncNow?.()).then(r => {
+      const bad = r?.sync?.status === 'error' || r?.status === 'error';
+      ui.toast(bad ? 'Senkron başarısız: ' + (r?.sync?.code ? ui.errorText(r.sync) : 'Bağlantıyı kontrol et') : 'Senkron tamamlandı');
+      render();
+    }).catch(() => { ui.toast('Senkron başarısız'); render(); });
+    return;
+  }
   if(d.act === 'wipe'){
     ui.modal('<h2>Kayıtlarımı sil</h2><p><code>nx-</code> ile başlayan tüm yerel kayıtlar, önbellek ve ayarlar silinecek. Bu işlem geri alınamaz.</p><div class="row"><button type="button" id="yes">Sil</button><button type="button" id="no">Vazgeç</button></div>');
     const yes = $('#yes'), no = $('#no');

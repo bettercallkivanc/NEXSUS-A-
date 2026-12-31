@@ -64,8 +64,9 @@ NX.extra = {
   },
   async settings(){
     const linked = load('linked', null), srv = load('srv', 'TR');
+    const sync = data.getSyncInfo?.();
     return `<h1>Ayarlar</h1>` +
-      card('Riot hesabı', `<p>${linked ? `Bağlı: <b>${esc(linked)}</b>` : 'Bağlı değil'}</p><div class="row"><input id="rid" placeholder="GameName#TagLine" aria-label="Riot ID" autocomplete="off">${select('srv','Sunucu',['TR','EUW','EUNE','NA','KR'],srv)}<button id="find" type="button">Hesabı ara</button>${linked ? '<button id="unlink" type="button">Bağlantıyı kaldır</button>' : ''}</div><div id="found" aria-live="polite"></div><p class="muted">Gerçek arama için güvenli bir sunucu gerekiyor. ${NX.API ? '' : 'Şu an yalnızca örnek hesap DemoOyuncu#TR1 bulunur.'} Riot ID aramak hesabın sana ait olduğunu doğrulamaz.</p>`) +
+      card('Riot hesabı', `<p>${linked ? `Bağlı: <b>${esc(linked)}</b>` : 'Bağlı değil'}</p>${NX.API ? ui.syncInfo(sync) : ''}<div class="row"><input id="rid" placeholder="GameName#TagLine" aria-label="Riot ID" autocomplete="off">${select('srv','Sunucu',['TR','EUW','EUNE','NA','KR','JP','BR','OCE'],srv)}<button id="find" type="button">Hesabı ara</button>${linked ? '<button id="unlink" type="button">Bağlantıyı kaldır</button>' : ''}${linked && NX.API ? '<button type="button" data-act="sync">Yenile</button>' : ''}</div><div id="found" aria-live="polite"></div><p class="muted">Gerçek arama için güvenli bir sunucu gerekiyor. ${NX.API ? '' : 'Şu an yalnızca örnek hesap DemoOyuncu#TR1 bulunur.'} Riot ID aramak hesabın sana ait olduğunu doğrulamaz; sahiplik için Riot Sign On gerekir ve bu Riot’un onayına bağlıdır.</p>`) +
       card('Görünüm', `<label><input type="checkbox" id="calm" ${load('calm', false) ? 'checked' : ''}> Animasyonları azalt</label>`) +
       card('Veri kaynakları', `<p>Profil ve maçlar: ${NX.API ? 'Riot API (sunucu üzerinden)' : 'örnek veri'}</p><p>Şampiyon, item, rune ve sihirdar büyüsü: Riot Data Dragon</p><p>Eşleşme istatistiği: doğrulanmış kaynak bağlı değil, sayı gösterilmiyor.</p><p>Riot API anahtarı tarayıcıya konmaz; yalnızca sunucuda tutulur.</p>`) +
       card('Gizlilik ve kayıtlar', `<p>Ayarların, build seçimin ve önbellek bu tarayıcıda <code>nx-</code> önekli kayıtlarda saklanır.</p><div class="row"><button type="button" data-act="wipe">Kayıtlarımı sil</button></div><p class="muted">Bu düğme onay sorar; sonra <code>nx-</code> ile başlayan tüm yerel kayıtları ve önbelleği siler.</p>`) +
@@ -126,14 +127,18 @@ NX.binds = {
       try{
         const r = await data.findAccount(id, srv);
         if(r.data){
-          save('srv', srv);
           out.innerHTML = `<p>Hesap bulundu: ${esc(id)}</p><button type="button" id="ok">Onayla ve bağla</button>`;
-          $('#ok').onclick = () => { save('linked', id); save('srv', srv); rerender(); };
+          $('#ok').onclick = () => {
+            const oldLinked = load('linked', null), oldSrv = load('srv', 'TR');
+            const cand = load('candidate', null) || {id, platform: data.platformFor?.(srv)};
+            if(oldLinked && (oldLinked !== id || oldSrv !== srv)) data.removeAccount?.(data.platformFor?.(oldSrv), oldLinked);
+            save('pending', cand); save('candidate', null); save('linked', id); save('srv', srv); rerender();
+          };
         } else out.innerHTML = `<p>${esc(r.message || 'Hesap bulunamadı.')}</p>`;
       }catch(e){ out.innerHTML = '<p>Hesap aranamadı. Tekrar dene.</p>'; }
     };
     const unlink = $('#unlink');
-    if(unlink) unlink.onclick = () => { save('linked', null); save('pending', null); rerender(); };
+    if(unlink) unlink.onclick = () => { data.unlinkAccount?.(); if(!NX.API){ save('linked', null); save('pending', null); save('candidate', null); } ui.toast('Bağlantı kaldırıldı; bu hesabın önbelleği silindi'); rerender(); };
     const calm = $('#calm');
     if(calm) calm.onchange = e => { save('calm', e.target.checked); document.body.classList.toggle('calm', e.target.checked); ui.toast('Ayar uygulandı'); };
   }

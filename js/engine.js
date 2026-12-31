@@ -66,6 +66,33 @@ NX.engine = {
     const tanks = champs.filter(c => (c.tags || []).includes('Tank')).length;
     const type = phys > magic * 1.3 ? 'Fiziksel ağırlıklı' : magic > phys * 1.3 ? 'Büyü ağırlıklı' : 'Karışık';
     return {type, tanks, note:{'Fiziksel ağırlıklı':'Zırh önceliklendir.','Büyü ağırlıklı':'Büyü direnci önceliklendir.','Karışık':'Tek tip dirence yüklenme.'}[type] + (tanks >= 2 ? ' İki veya daha fazla tank var, delici item düşün.' : '')};
+  },
+  // Riot match timeline + match oyuncularından olayları ve özet sayıları çıkarır.
+  timeline(match, raw, puuid){
+    const players = Array.isArray(match?.players) ? match.players : [];
+    const myIdx = puuid ? players.findIndex(p => p && p.puuid === puuid) : -1;
+    const myId = myIdx >= 0 ? myIdx + 1 : 0, myTeam = myId ? players[myIdx].teamId : null;
+    const frames = Array.isArray(raw?.info?.frames) ? raw.info.frames : [];
+    const name = id => players[+id - 1]?.championName || 'Bilinmeyen';
+    const events = [];
+    let teamObjectives = 0, myObjectives = 0;
+    for(const f of frames) for(const e of (Array.isArray(f?.events) ? f.events : [])){
+      const t = +e.timestamp || 0;
+      if(e.type === 'CHAMPION_KILL'){
+        events.push({t, kind:'death', victimId:+e.victimId || 0, killerId:+e.killerId || 0, victim:name(e.victimId), killer:name(e.killerId), assists:(Array.isArray(e.assistingParticipantIds) ? e.assistingParticipantIds : []).map(name)});
+      } else if(e.type === 'BUILDING_KILL' && e.buildingType === 'TOWER_BUILDING'){
+        events.push({t, kind:'tower', teamId:e.teamId ?? null, lane:e.laneType || ''});
+      } else if(e.type === 'ELITE_MONSTER_KILL'){
+        const killer = +e.killerId || 0, ass = (Array.isArray(e.assistingParticipantIds) ? e.assistingParticipantIds : []).map(Number);
+        const team = e.teamId ?? (killer ? players[killer - 1]?.teamId : null) ?? null;
+        const mine = !!myId && (killer === myId || ass.includes(myId));
+        if(myTeam && team === myTeam){ teamObjectives++; if(mine) myObjectives++; }
+        events.push({t, kind:'objective', monster:e.monsterType || 'Objective', teamId:team, mine});
+      }
+    }
+    events.sort((a,b) => a.t - b.t);
+    const myDeaths = myId ? events.filter(e => e.kind === 'death' && e.victimId === myId) : [];
+    return {hasData:frames.length > 0, events, myId, earlyDeaths:myDeaths.filter(e => e.t <= 14*60*1000).length, deaths:myDeaths.length, teamObjectives, myObjectives};
   }
 };
 })();

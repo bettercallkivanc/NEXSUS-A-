@@ -8,6 +8,22 @@ const pct = (n,d=0) => { const x = +n; return fin(x) ? '%' + (x*100).toLocaleStr
 NX.ui = {
   esc, num, pct, fin,
   LABEL,
+  errorText: r => {
+    const c = r?.code;
+    if(c === 'not_found') return 'Riot hesabı bulunamadı. Riot ID ve sunucuyu kontrol et.';
+    if(c === 'auth') return 'Riot API anahtarı geçersiz veya süresi dolmuş. Worker’daki RIOT_API_KEY değerini yenile.';
+    if(c === 'rate_limit') return `Hız sınırına takıldın. ${r.retryAfter ? r.retryAfter + ' saniye' : 'Biraz'} sonra tekrar dene.`;
+    if(c === 'origin') return 'Worker bu site adresine izin vermiyor (ALLOWED_ORIGIN).';
+    if(c === 'input') return 'Girdi geçersiz. Riot ID biçimi GameName#TagLine olmalı.';
+    return 'Bağlantı kurulamadı. İnterneti ve Worker adresini kontrol et.';
+  },
+  syncInfo: s => {
+    if(!s) return '';
+    const st = {ok:'tamam', partial:'kısmi', error:'hata'}[s.status] || s.status;
+    const at = s.at ? new Date(s.at).toLocaleString('tr-TR') : 'bilinmiyor';
+    const err = s.status !== 'ok' && s.code ? ' · ' + NX.ui.errorText({code:s.code, retryAfter:s.retryAfter}) : '';
+    return `<p class="muted">Son güncelleme: ${esc(at)} · Senkron: ${esc(st)} · Yeni maç: ${num(s.added || 0)} · Toplam: ${num(s.total || 0)}${esc(err)}</p>`;
+  },
   badge: s => `<span class="badge" data-status="${esc(s)}">${esc(LABEL[s] || s)}</span>`,
   delta: (diff, o={}) => {
     if(!fin(diff)) return `<span class="delta flat">${esc(o.none || 'Karşılaştırma yok')}</span>`;
