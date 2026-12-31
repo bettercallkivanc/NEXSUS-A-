@@ -1,0 +1,13 @@
+import assert from 'assert'; import w from './worker/index.js';
+const env={ALLOWED_ORIGIN:'https://x',RIOT_API_KEY:'SECRET'};
+globalThis.caches={default:{match:async()=>null,put:async()=>{}}};
+let status=200;
+globalThis.fetch=async u=>new Response(JSON.stringify(u.includes('/ids')?[]:{puuid:'p'}),{status});
+const call=(q,o='https://x')=>w.fetch(new Request('https://w/player?'+q,{headers:{Origin:o}}),env);
+const q='riotId=Ad%23TR1&platform=tr1';
+assert.equal((await call(q,'https://kotu')).status,403);
+assert.equal((await call('riotId=yok&platform=tr1')).status,400);
+const ok=await call(q); assert.equal(ok.status,200); assert(!(await ok.text()).includes('SECRET'));
+status=404; assert.equal((await call(q)).status,404);
+status=429; assert.equal((await call(q)).status,429);
+console.log('Worker testleri geçti (sahte Riot yanıtıyla)');
