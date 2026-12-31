@@ -1,7 +1,8 @@
 const assert=require('assert');const store={};
-global.window=global;global.localStorage={getItem:k=>store[k]??null,setItem:(k,v)=>store[k]=v};
+global.window=global;
+global.localStorage={getItem:k=>store[k]??null,setItem:(k,v)=>store[k]=v,removeItem:k=>delete store[k],get length(){return Object.keys(store).length},key:i=>Object.keys(store)[i]??null};
 global.setTimeout=(f)=>f();
-for(const f of ['core','engine','data'])require('./js/'+f+'.js');
+for(const f of ['core','engine','data','ui'])require('./js/'+f+'.js');
 const res=(status,body)=>({ok:status===200,status,headers:{get:()=>null},json:async()=>body});
 (async()=>{
   let n=0;global.fetch=async()=>++n<2?res(429):res(200,{x:1});
@@ -13,6 +14,17 @@ const res=(status,body)=>({ok:status===200,status,headers:{get:()=>null},json:as
   assert.equal((await NX.data.findAccount('Yok#TR1')).data,null);
   assert.ok((await NX.data.findAccount('DemoOyuncu#TR1')).data);
   assert.equal(NX.engine.performance([],10).count,0);
+  assert.equal(NX.engine.performance([],10).win,null);
   assert.equal(NX.engine.coach({phase:'Erken',match:'Eşit',jungle:'Görünmüyor',objective:'Yok',deaths:'3'})[0].p,0);
+  assert.equal(NX.engine.compare([]).delta,null);
+  assert.equal(NX.engine.priority([]),null);
+  assert.equal(NX.engine.priority([{champion:'A',win:true,k:1,d:8,a:1,cs:100,min:30,vision:5,damage:1000,gold:9000}]).title,'Ölüm sayısını azalt');
+  assert.equal(NX.ui.esc('<img src=x onerror="a">'),'&lt;img src=x onerror=&quot;a&quot;&gt;');
+  assert(!NX.ui.chart([],'KDA').includes('NaN'));
+  assert(!NX.ui.chart([NaN,Infinity],'KDA').includes('NaN'));
+  assert(NX.ui.chart([1],'KDA').includes('<svg'));
+  assert(NX.ui.matchTable([]).includes('maç yok'));
+  assert(NX.ui.matchTable([{id:1,champion:'<b>Ahri</b>',win:true,k:1,d:2,a:3,cs:100,min:20,role:'Mid',date:'2026-12-30'}]).includes('&lt;b&gt;Ahri&lt;/b&gt;'));
+  NX.clearAll();assert(!Object.keys(store).some(k=>k.startsWith('nx-')));
   console.log('Testler geçti');
 })();
